@@ -136,4 +136,55 @@ final class TransactionBuilderTests: XCTestCase {
         XCTAssertTrue(crypto.verify(tx.signedString, signature: tx.sigs[0].1,
                                     publicKey: key.publicKey, type: .mlDsa65))
     }
+
+    func testExpireAndLeaderAreSignedInTheBody() throws {
+        let key = try onboarded()
+        let tx = try handler.labelledTransaction(
+            key: key, namespace: "ns", contract: "c", inputLabel: "in", stream: "streamid",
+            expire: Date(timeIntervalSince1970: 1_798_772_706.007), leader: true)
+        XCTAssertTrue(tx.signedString.hasSuffix(
+            #","$expire":"2027-01-01T03:05:06.007Z","$leader":true}"#), tx.signedString)
+    }
+
+    func testExpireTruncatesToWholeMilliseconds() {
+        XCTAssertEqual(isoMillis(Date(timeIntervalSince1970: 1_798_772_706.0079)),
+                       "2027-01-01T03:05:06.007Z")
+        XCTAssertEqual(isoMillis(Date(timeIntervalSince1970: 1_798_772_706)),
+                       "2027-01-01T03:05:06.000Z")
+        XCTAssertEqual(isoMillis(Date(timeIntervalSince1970: 1_798_772_706.05)),
+                       "2027-01-01T03:05:06.050Z")
+    }
+
+    func testNoExpireAndNoLeaderLeaveTheBodyAlone() throws {
+        let key = try onboarded()
+        let tx = try handler.labelledTransaction(
+            key: key, namespace: "ns", contract: "c", inputLabel: "in", stream: "streamid")
+        XCTAssertFalse(tx.signedString.contains("$expire"))
+        XCTAssertFalse(tx.signedString.contains("$leader"))
+    }
+
+    func testTerritorialityIsOnTheEnvelopeAndNotSigned() throws {
+        let key = try onboarded()
+        let tx = try handler.labelledTransaction(
+            key: key, namespace: "ns", contract: "c", inputLabel: "in", stream: "streamid",
+            territoriality: "node-a")
+        XCTAssertFalse(tx.signedString.contains("$territoriality"))
+        XCTAssertTrue(try canonicalJSON(tx.toJSONValue()).hasSuffix(#","$territoriality":"node-a"}"#))
+    }
+
+    func testLeaderAndTerritorialityAreRefusedTogether() throws {
+        let key = try onboarded()
+        XCTAssertThrowsError(try handler.labelledTransaction(
+            key: key, namespace: "ns", contract: "c", inputLabel: "in", stream: "streamid",
+            leader: true, territoriality: "node-a"))
+    }
+
+    func testIntegerLikePayloadKeysAreSignedInTheLedgersOrder() throws {
+        let key = try onboarded()
+        let tx = try handler.labelledTransaction(
+            key: key, namespace: "ns", contract: "c", inputLabel: "in", stream: "streamid",
+            inputData: .object([("b", .integer(1)), ("2", .integer(2))]))
+        XCTAssertTrue(tx.signedString.contains(#""in":{"2":2,"b":1,"$stream":"streamid"}"#),
+                      tx.signedString)
+    }
 }
