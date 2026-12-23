@@ -4,8 +4,10 @@ import Foundation
 ///
 /// Signatures cover `canonicalJSON(tx)` and nothing else - not the envelope.
 /// `tx` must be a `.object`, and its member order is what gets signed, because
-/// the ledger does not sort keys. Build it once and sign it; if you edit it
-/// after signing, sign it again.
+/// the ledger does not sort keys - except that keys that are array indexes
+/// (`"0"`, `"2"`, `"10"`, ...) are written first, in ascending numeric order,
+/// as JavaScript writes them; see ``canonicalJSON(_:)``. Build it once and
+/// sign it; if you edit it after signing, sign it again.
 public final class Transaction {
     /// The `$tx` body (a `.object`).
     public var tx: JSONValue
@@ -14,11 +16,17 @@ public final class Transaction {
     public private(set) var sigs: [(String, String)]
     /// Whether this is a self-signed transaction.
     public var selfsign: Bool?
+    /// `$territoriality`: the node that must write first. It is on the
+    /// envelope, not in `tx`, so it is not signed. The node refuses it
+    /// together with `$tx.$leader`.
+    public var territoriality: String?
 
-    public init(tx: JSONValue, sigs: [(String, String)] = [], selfsign: Bool? = nil) {
+    public init(tx: JSONValue, sigs: [(String, String)] = [], selfsign: Bool? = nil,
+                territoriality: String? = nil) {
         self.tx = tx
         self.sigs = sigs
         self.selfsign = selfsign
+        self.territoriality = territoriality
     }
 
     /// Set (or replace) a signature for `signer`.
@@ -40,6 +48,9 @@ public final class Transaction {
         if let selfsign { members.append(("$selfsign", .bool(selfsign))) }
         members.append(("$sigs", .object(sigs.map { ($0.0, .string($0.1)) })))
         members.append(("$tx", tx))
+        if let territoriality, !territoriality.isEmpty {
+            members.append(("$territoriality", .string(territoriality)))
+        }
         return .object(members)
     }
 }
@@ -77,13 +88,36 @@ public struct TransactionHandler {
     /// A transaction with one labelled input, signed by `key` (which must be
     /// onboarded). With `selfsign`, the input also carries the key's
     /// `publicKey` and `type`, and `$sigs` is keyed by `inputLabel`.
+    ///
+    /// `expire` sets `$tx.$expire`: after it, nodes refuse the transaction,
+    /// and a repeat of the same signed transaction is refused with
+    /// `Transaction Exists` instead of running twice. Set it on anything you
+    /// might retry. It is written as ISO 8601 UTC with milliseconds, the form
+    /// JavaScript's `toISOString` gives.
+    ///
+    /// `leader` sets `$tx.$leader: true`, asking the node that owns the
+    /// stream to commit on its own vote. It only applies when the streams
+    /// written belong to one node and the contract accepts it. Both are
+    /// signed.
+    ///
+    /// `territoriality` sets `$territoriality` on the envelope (not signed).
+    /// The node refuses it together with `leader`, so this throws when both
+    /// are given. An empty string counts as not set and is not sent, as the
+    /// node treats it.
     public func labelledTransaction(
         key: Key, namespace: String, contract: String, inputLabel: String, stream: String,
         inputData: JSONValue = .object([]), entry: String? = nil,
-        outputs: JSONValue? = nil, readonly: JSONValue? = nil, selfsign: Bool = false
+        outputs: JSONValue? = nil, readonly: JSONValue? = nil, selfsign: Bool = false,
+        expire: Date? = nil, leader: Bool = false, territoriality: String? = nil
     ) throws -> Transaction {
         guard key.identity != nil else {
             throw ActiveledgerError.invalidArgument("Key must have an identity - onboard it first.")
+        }
+        // The node tests $territoriality for truthiness, so an empty string
+        // is not territorial and does not conflict with leader.
+        if leader && !(territoriality ?? "").isEmpty {
+            throw ActiveledgerError.invalidArgument(
+                "leader mode and territoriality cannot be combined; the node refuses both")
         }
         guard case .object(let inputPairs) = inputData else {
             throw ActiveledgerError.invalidArgument("inputData must be a JSON object")
@@ -102,8 +136,11 @@ public struct TransactionHandler {
         if let entry { body.append(("$entry", .string(entry))) }
         if let outputs { body.append(("$o", outputs)) }
         if let readonly { body.append(("$r", readonly)) }
+        if let expire { body.append(("$expire", .string(isoMillis(expire)))) }
+        if leader { body.append(("$leader", .bool(true))) }
 
-        let tx = Transaction(tx: .object(body), selfsign: selfsign ? true : nil)
+        let tx = Transaction(tx: .object(body), selfsign: selfsign ? true : nil,
+                             territoriality: territoriality)
         return try signTransaction(tx, key: key, selfSignLabel: selfsign ? inputLabel : nil)
     }
 
@@ -129,4 +166,19 @@ public struct TransactionHandler {
         -> LedgerResponse {
         try await connection.sendTransaction(tx)
     }
+}
+
+/// `date` as ISO 8601 UTC with milliseconds, as JavaScript's `toISOString`
+/// writes it: `2027-01-02T03:05:06.007Z`.
+/// Milliseconds are truncated, as a JavaScript `Date` holds whole ones.
+func isoMillis(_ date: Date) -> String {
+    let ms = Int64((date.timeIntervalSince1970 * 1000).rounded(.down))
+    let seconds = ms >= 0 ? ms / 1000 : (ms - 999) / 1000
+    let fraction = ms - seconds * 1000
+    let formatter = ISO8601DateFormatter()
+    formatter.formatOptions = [.withInternetDateTime]
+    formatter.timeZone = TimeZone(identifier: "UTC")
+    let whole = formatter.string(from: Date(timeIntervalSince1970: Double(seconds)))
+    let pad = fraction < 10 ? "00" : fraction < 100 ? "0" : ""
+    return String(whole.dropLast()) + "." + pad + String(fraction) + "Z"
 }
