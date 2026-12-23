@@ -3,8 +3,9 @@ import Foundation
 /// A JSON value in the exact shape Activeledger signs.
 ///
 /// Object member order is preserved (an array of pairs, not a dictionary),
-/// because `JSON.stringify` preserves insertion order and the signature
-/// covers those exact bytes. ``canonicalJSON(_:)`` writes members whose keys
+/// because the signature covers those exact bytes. The ledger re-stringifies
+/// the signed object, so JavaScript order applies: integer-like keys first,
+/// ascending, then insertion order. Keys must be unique within an object. ``canonicalJSON(_:)`` writes members whose keys
 /// are array indexes (`"0"`, `"2"`, `"10"`, ...) first, in ascending numeric
 /// order, as `JSON.stringify` does; the stored order is not changed.
 public indirect enum JSONValue: Equatable, Sendable {
@@ -87,6 +88,12 @@ private func write(_ value: JSONValue, into out: inout String, depth: Int) throw
     case .object(let members):
         out += "{"
         var first = true
+        var seen = Set<String>()
+        for (key, _) in members where !seen.insert(key).inserted {
+            throw ActiveledgerError.invalidArgument(
+                "Duplicate object key \"\(key)\" - JSON.stringify cannot produce it, "
+                    + "so the ledger would verify different bytes")
+        }
         for (key, val) in jsOrder(members) {
             if !first { out += "," }
             first = false

@@ -187,4 +187,12 @@ final class TransactionBuilderTests: XCTestCase {
         XCTAssertTrue(tx.signedString.contains(#""in":{"2":2,"b":1,"$stream":"streamid"}"#),
                       tx.signedString)
     }
+
+    func testEmptyTerritorialityIsNotSetAndDoesNotConflictWithLeader() throws {
+        let key = try onboarded()
+        let tx = try handler.labelledTransaction(
+            key: key, namespace: "ns", contract: "c", inputLabel: "in", stream: "streamid",
+            leader: true, territoriality: "")
+        XCTAssertFalse(try canonicalJSON(tx.toJSONValue()).contains("$territoriality"))
+    }
 }

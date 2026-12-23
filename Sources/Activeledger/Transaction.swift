@@ -48,7 +48,9 @@ public final class Transaction {
         if let selfsign { members.append(("$selfsign", .bool(selfsign))) }
         members.append(("$sigs", .object(sigs.map { ($0.0, .string($0.1)) })))
         members.append(("$tx", tx))
-        if let territoriality { members.append(("$territoriality", .string(territoriality))) }
+        if let territoriality, !territoriality.isEmpty {
+            members.append(("$territoriality", .string(territoriality)))
+        }
         return .object(members)
     }
 }
@@ -100,7 +102,8 @@ public struct TransactionHandler {
     ///
     /// `territoriality` sets `$territoriality` on the envelope (not signed).
     /// The node refuses it together with `leader`, so this throws when both
-    /// are given.
+    /// are given. An empty string counts as not set and is not sent, as the
+    /// node treats it.
     public func labelledTransaction(
         key: Key, namespace: String, contract: String, inputLabel: String, stream: String,
         inputData: JSONValue = .object([]), entry: String? = nil,
@@ -110,7 +113,9 @@ public struct TransactionHandler {
         guard key.identity != nil else {
             throw ActiveledgerError.invalidArgument("Key must have an identity - onboard it first.")
         }
-        if leader && territoriality != nil {
+        // The node tests $territoriality for truthiness, so an empty string
+        // is not territorial and does not conflict with leader.
+        if leader && !(territoriality ?? "").isEmpty {
             throw ActiveledgerError.invalidArgument(
                 "leader mode and territoriality cannot be combined; the node refuses both")
         }

@@ -306,7 +306,9 @@ source order), but keys that are array indexes (`"0"`, `"2"`, `"10"`, up to
 `"4294967294"`) are written first, in ascending numeric order, so
 `["b": 1, "2": 2]` is signed as `{"2":2,"b":1}`. The node re-stringifies the
 `$tx` it parsed, so any other order is refused as 1220. Do not build a
-`JSONValue.object` from a Swift `Dictionary`: it has no order. Checked
+`JSONValue.object` from a Swift `Dictionary`: it has no order. A key that
+appears twice in one object is refused, since `JSON.stringify` cannot write
+it. Checked
 against the cross-language key-order vectors.
 
 ---

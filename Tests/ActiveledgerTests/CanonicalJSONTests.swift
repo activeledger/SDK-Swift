@@ -137,6 +137,12 @@ final class CanonicalJSONTests: XCTestCase {
         }
     }
 
+    func testDuplicateKeysAreRefused() {
+        XCTAssertThrowsError(try canonicalJSON(.object([("a", 1), ("b", 2), ("a", 3)])))
+        XCTAssertThrowsError(try canonicalJSON(.array([.object([("2", 1), ("2", 2)])])))
+        XCTAssertNoThrow(try canonicalJSON(.object([("a", .object([("a", 1)]))])))
+    }
+
     func testArrayIndexBoundaries() {
         XCTAssertEqual(arrayIndex("0"), 0)
         XCTAssertEqual(arrayIndex("4294967294"), 4_294_967_294)
