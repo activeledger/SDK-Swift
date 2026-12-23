@@ -187,7 +187,9 @@ let tx = try transactions.labelledTransaction(
     stream: key.identity!,
     inputData: .object([("message", .string("hello"))]),
     entry: "update",                  // optional $entry
-    outputs: .object([("target-stream", .object([("amount", .integer(10))]))]))
+    outputs: .object([("target-stream", .object([("amount", .integer(10))]))]),
+    expire: Date().addingTimeInterval(300), // optional $expire
+    leader: true)                     // optional $leader
 
 let response = try await ledger.send(tx)
 if !response.committed { throw ActiveledgerError.ledger(response.errors.joined(separator: "; ")) }
@@ -213,11 +215,28 @@ try transactions.signTransaction(tx, key: bob)
 `$sigs` is keyed by identity, or by the `$i` label for a self-signed
 transaction, which is what the ledger looks up.
 
+`expire` sets `$tx.$expire`. After that time nodes refuse the transaction, and
+a repeat of the same signed transaction is refused with `Transaction Exists`
+instead of running twice, so set it on anything you might retry. `leader: true`
+sets `$tx.$leader`, asking the node that owns the stream to commit on its own
+vote; it only applies when the streams written belong to one node. Both are
+signed. `territoriality: "<node>"` sets `$territoriality` on the envelope (not
+signed); the node refuses it together with `$leader`, so
+`labelledTransaction` does too. If you build the `$tx` yourself, write
+`$expire` as an ISO 8601 UTC string such as `2027-01-02T03:04:05.000Z` and set
+`Transaction.territoriality` directly.
+
 ### Reading state
 
-There is no separate read API: a node's storage service listens only on the
-node's own host. Name the streams in `readonly` (`$r`) and have the contract
-return values with `returnToRemote`; they arrive in `response.responses`.
+A contract can read streams for you: name them in `readonly` (`$r`) and have
+the contract return values with `returnToRemote`; they arrive in
+`response.responses`.
+
+A node also serves reads on its API port: `POST /a/stream` returns stream
+state, `<id>:stream` metadata and `<umid>:umid` transactions by id, and
+`GET /a/status` reports the node. This SDK has no methods for them yet; see
+the [API guide](https://github.com/activeledger/activeledger/blob/master/docs/guide/api.md).
+The node's storage service itself listens only on the node's own host.
 
 ---
 
@@ -280,6 +299,15 @@ Signatures cover the exact bytes of JavaScript's `JSON.stringify($tx)`. Swift's
 against the cross-language number vectors, and it refuses `NaN`, infinities and
 integers a JavaScript number cannot hold, rather than signing something you
 did not write.
+
+Key order follows JavaScript too. A `JSONValue.object` keeps its members in
+the order given (it is an array of pairs, and a dictionary literal keeps
+source order), but keys that are array indexes (`"0"`, `"2"`, `"10"`, up to
+`"4294967294"`) are written first, in ascending numeric order, so
+`["b": 1, "2": 2]` is signed as `{"2":2,"b":1}`. The node re-stringifies the
+`$tx` it parsed, so any other order is refused as 1220. Do not build a
+`JSONValue.object` from a Swift `Dictionary`: it has no order. Checked
+against the cross-language key-order vectors.
 
 ---
 
