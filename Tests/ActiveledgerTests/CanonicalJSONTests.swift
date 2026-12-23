@@ -87,4 +87,62 @@ final class CanonicalJSONTests: XCTestCase {
         let bytes = try canonicalJSONBytes(.object([("k", .string("v"))]))
         XCTAssertEqual(bytes, Data(#"{"k":"v"}"#.utf8))
     }
+
+    // MARK: key order, against the cross-language vectors
+
+    /// The vector input form: an object is {"object": [[key, value], ...]} in
+    /// insertion order and an array is {"array": [...]}, so the order
+    /// survives decoding.
+    private struct VectorInput: Decodable {
+        let json: JSONValue
+
+        private enum Keys: String, CodingKey { case object, array }
+
+        init(from decoder: Decoder) throws {
+            if let keyed = try? decoder.container(keyedBy: Keys.self) {
+                if keyed.contains(.object) {
+                    let pairs = try keyed.decode([[VectorInput]].self, forKey: .object)
+                    json = .object(try pairs.map { pair in
+                        guard pair.count == 2, case .string(let k) = pair[0].json else {
+                            throw ActiveledgerError.invalidArgument("bad pair")
+                        }
+                        return (k, pair[1].json)
+                    })
+                    return
+                }
+                json = .array(try keyed.decode([VectorInput].self, forKey: .array).map(\.json))
+                return
+            }
+            let c = try decoder.singleValueContainer()
+            if c.decodeNil() { json = .null }
+            else if let b = try? c.decode(Bool.self) { json = .bool(b) }
+            else if let d = try? c.decode(Double.self) { json = .number(d) }
+            else { json = .string(try c.decode(String.self)) }
+        }
+    }
+
+    private struct KeyOrderCase: Decodable {
+        let name: String
+        let input: VectorInput
+        let expected: String
+    }
+    private struct KeyOrderFile: Decodable { let vectors: [KeyOrderCase] }
+
+    func testKeyOrderVectors() throws {
+        let url = Vectors.directory.appendingPathComponent("key-order-vectors.json")
+        let file = try JSONDecoder().decode(KeyOrderFile.self, from: Data(contentsOf: url))
+        XCTAssertFalse(file.vectors.isEmpty)
+        for c in file.vectors {
+            XCTAssertEqual(try canonicalJSON(c.input.json), c.expected, "key-order vector '\(c.name)'")
+        }
+    }
+
+    func testArrayIndexBoundaries() {
+        XCTAssertEqual(arrayIndex("0"), 0)
+        XCTAssertEqual(arrayIndex("4294967294"), 4_294_967_294)
+        XCTAssertNil(arrayIndex("4294967295"))
+        XCTAssertNil(arrayIndex("01"))
+        XCTAssertNil(arrayIndex(""))
+        XCTAssertNil(arrayIndex("\u{0663}"))
+    }
 }

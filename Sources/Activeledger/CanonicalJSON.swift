@@ -4,7 +4,9 @@ import Foundation
 ///
 /// Object member order is preserved (an array of pairs, not a dictionary),
 /// because `JSON.stringify` preserves insertion order and the signature
-/// covers those exact bytes.
+/// covers those exact bytes. ``canonicalJSON(_:)`` writes members whose keys
+/// are array indexes (`"0"`, `"2"`, `"10"`, ...) first, in ascending numeric
+/// order, as `JSON.stringify` does; the stored order is not changed.
 public indirect enum JSONValue: Equatable, Sendable {
     case null
     case bool(Bool)
@@ -51,7 +53,8 @@ private let maxDepth = 512
 /// Serialise `value` exactly as JavaScript's `JSON.stringify` would.
 ///
 /// Activeledger signs the exact bytes of `JSON.stringify($tx)` encoded UTF-8 -
-/// no hash prefix, no length prefix, no key sorting - and the ledger verifies
+/// no hash prefix, no length prefix, no key sorting beyond JavaScript's own
+/// (array-index keys first, see `jsOrder`) - and the ledger verifies
 /// by re-stringifying the `$tx` it parsed. A signature over bytes that differ
 /// by one escape is invalid, reported as 1220 "Signature Incorrect".
 public func canonicalJSON(_ value: JSONValue) throws -> String {
@@ -84,7 +87,7 @@ private func write(_ value: JSONValue, into out: inout String, depth: Int) throw
     case .object(let members):
         out += "{"
         var first = true
-        for (key, val) in members {
+        for (key, val) in jsOrder(members) {
             if !first { out += "," }
             first = false
             writeString(key, into: &out)
@@ -102,6 +105,42 @@ private func write(_ value: JSONValue, into out: inout String, depth: Int) throw
         }
         out += "]"
     }
+}
+
+/// Object members in the order `JSON.stringify` writes them.
+///
+/// JavaScript does not keep insertion order for every key. Keys that are
+/// array indexes - `^(0|[1-9][0-9]*)$` with a value of at most 4294967294 -
+/// come first, in ascending numeric order, then every other key in insertion
+/// order. The ledger re-stringifies the `$tx` it parsed, so `{"b":1,"2":2}`
+/// written in insertion order would be signed as bytes the ledger never sees,
+/// and rejected as 1220.
+func jsOrder(_ members: [(String, JSONValue)]) -> [(String, JSONValue)] {
+    var indexed: [(UInt32, (String, JSONValue))] = []
+    var rest: [(String, JSONValue)] = []
+    for member in members {
+        if let index = arrayIndex(member.0) {
+            indexed.append((index, member))
+        } else {
+            rest.append(member)
+        }
+    }
+    if indexed.isEmpty { return rest }
+    indexed.sort { $0.0 < $1.0 }
+    return indexed.map(\.1) + rest
+}
+
+/// The key's value if it is a JavaScript array index, otherwise nil.
+func arrayIndex(_ key: String) -> UInt32? {
+    let utf8 = key.utf8
+    guard !utf8.isEmpty, utf8.count <= 10 else { return nil }
+    if utf8.count > 1 && utf8.first == UInt8(ascii: "0") { return nil }
+    var value: UInt64 = 0
+    for c in utf8 {
+        guard c >= UInt8(ascii: "0") && c <= UInt8(ascii: "9") else { return nil }
+        value = value * 10 + UInt64(c - UInt8(ascii: "0"))
+    }
+    return value <= 4_294_967_294 ? UInt32(value) : nil
 }
 
 /// An integer as JavaScript would print it after parsing it into a double.
