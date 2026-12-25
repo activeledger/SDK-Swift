@@ -21,3 +21,11 @@ jobs:
         run: swift test
       - name: Smoke test a consumer package
         run: bash Tests/Smoke/smoke.sh
+
+  # Requests go through URLSession here and AsyncHTTPClient on Linux.
+  test-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Build and test
+        run: swift build && swift test
