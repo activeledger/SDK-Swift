@@ -125,6 +125,21 @@ final class LoopbackNetworkTests: XCTestCase {
         }
     }
 
+    func testReplyOver32MBIsRefused() async throws {
+        let limit = 32 * 1024 * 1024
+        for (size, accepted) in [(limit, true), (limit + 1, false)] {
+            let server = try serve("{}" + String(repeating: " ", count: size - 2))
+            defer { server.stop() }
+            let connection = try Connection(url: server.url)
+            do {
+                _ = try await connection.sendTransaction(sampleTx())
+                XCTAssertTrue(accepted, "\(size)")
+            } catch {
+                XCTAssertFalse(accepted, "\(size): \(error)")
+            }
+        }
+    }
+
     func testNonObjectJSONReplyIsALedgerError() async throws {
         let server = try serve("[1,2]")
         defer { server.stop() }

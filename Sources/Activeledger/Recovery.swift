@@ -86,7 +86,7 @@ public enum Recovery {
         for (i, w) in words.enumerated() {
             guard let index = wordIndex[w] else {
                 throw ActiveledgerError.invalidArgument(
-                    "word \(i + 1) (\"\(w)\") is not in the BIP-39 English wordlist")
+                    "word \(i + 1) is not in the BIP-39 English wordlist")
             }
             let b = String(index, radix: 2)
             bits += String(repeating: "0", count: 11 - b.count) + b

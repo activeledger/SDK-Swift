@@ -37,7 +37,7 @@ public struct Connection {
     ///
     /// **A rejected transaction is HTTP 200.** Check `LedgerResponse.committed`,
     /// not only that this did not throw. Throws `ActiveledgerError.http` for a
-    /// non-2xx status.
+    /// non-2xx status, and refuses a reply body over 32 MB.
     public func sendTransaction(_ tx: Transaction) async throws -> LedgerResponse {
         try await send(canonicalJSON(tx.toJSONValue()))
     }
@@ -73,7 +73,17 @@ public struct Connection {
         var request = URLRequest(url: baseURL)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let (data, response) = try await Connection.upload(body, for: request, using: session)
+        request.httpBody = body
+        let (bytes, response) = try await session.bytes(for: request)
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < Connection.maxResponseBytes else {
+                bytes.task.cancel()
+                throw ActiveledgerError.ledger(
+                    "The reply is larger than \(Connection.maxResponseBytes) bytes")
+            }
+            data.append(byte)
+        }
         return (data, (response as? HTTPURLResponse)?.statusCode ?? 200)
         #endif
     }
@@ -95,6 +105,7 @@ public struct Connection {
         #endif
     }
 
+    /// The largest reply body accepted.
     private static let maxResponseBytes = 32 * 1024 * 1024
 
     #if canImport(FoundationNetworking)
@@ -109,26 +120,6 @@ public struct Connection {
         configuration.timeout = .init(connect: .seconds(5))
         return HTTPClient(eventLoopGroupProvider: .singleton, configuration: configuration)
     }()
-    #endif
-
-    #if !canImport(FoundationNetworking)
-    /// POST `body` via `uploadTask`, bridged to async (Apple platforms).
-    private static func upload(_ body: Data, for request: URLRequest,
-                              using session: URLSession) async throws -> (Data, URLResponse) {
-        try await withCheckedThrowingContinuation { continuation in
-            let task = session.uploadTask(with: request, from: body) { data, response, error in
-                if let error {
-                    continuation.resume(throwing: error)
-                } else if let data, let response {
-                    continuation.resume(returning: (data, response))
-                } else {
-                    continuation.resume(throwing: ActiveledgerError.ledger(
-                        "No response received from the node"))
-                }
-            }
-            task.resume()
-        }
-    }
     #endif
 }
 

@@ -11,6 +11,7 @@
 #endif
 
 #include <stdio.h>
+#include <stdlib.h>
 
 /* Thread-local seeded state. __thread is understood by clang and gcc, the
  * only compilers SwiftPM drives here. */
@@ -69,5 +70,10 @@ int randombytes(uint8_t *output, size_t n) {
         }
         return 0;
     }
-    return os_random(output, n);
+    if (os_random(output, n) != 0) {
+        /* The PQClean sources do not check the return value, and a key or
+         * signature must never be made without random bytes. */
+        abort();
+    }
+    return 0;
 }

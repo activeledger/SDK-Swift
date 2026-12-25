@@ -70,6 +70,7 @@ public struct TransactionHandler {
     /// present (the ledger defaults a missing type to rsa).
     public func buildOnboardKeyTx(_ key: Key, contract: String = "onboard",
                                   namespace: String = "default") throws -> Transaction {
+        try requireContract(contract)
         let tx = Transaction(
             tx: .object([
                 ("$contract", .string(contract)),
@@ -104,6 +105,9 @@ public struct TransactionHandler {
     /// The node refuses it together with `leader`, so this throws when both
     /// are given. An empty string counts as not set and is not sent, as the
     /// node treats it.
+    ///
+    /// Throws when `contract` is empty, or a `$stream` in `inputData` or in
+    /// an `outputs` entry is not a string.
     public func labelledTransaction(
         key: Key, namespace: String, contract: String, inputLabel: String, stream: String,
         inputData: JSONValue = .object([]), entry: String? = nil,
@@ -113,6 +117,7 @@ public struct TransactionHandler {
         guard key.identity != nil else {
             throw ActiveledgerError.invalidArgument("Key must have an identity - onboard it first.")
         }
+        try requireContract(contract)
         // The node tests $territoriality for truthiness, so an empty string
         // is not territorial and does not conflict with leader.
         if leader && !(territoriality ?? "").isEmpty {
@@ -121,6 +126,12 @@ public struct TransactionHandler {
         }
         guard case .object(let inputPairs) = inputData else {
             throw ActiveledgerError.invalidArgument("inputData must be a JSON object")
+        }
+        try requireStringStream(inputPairs, "$i \"\(inputLabel)\"")
+        if case .object(let entries)? = outputs {
+            for case (let label, .object(let members)) in entries {
+                try requireStringStream(members, "$o \"\(label)\"")
+            }
         }
         var input = inputPairs
         input.append(("$stream", .string(stream)))
@@ -165,6 +176,20 @@ public struct TransactionHandler {
     public func sendTransaction(_ tx: Transaction, connection: Connection) async throws
         -> LedgerResponse {
         try await connection.sendTransaction(tx)
+    }
+}
+
+private func requireContract(_ contract: String) throws {
+    guard !contract.isEmpty else {
+        throw ActiveledgerError.invalidArgument("contract must not be empty")
+    }
+}
+
+private func requireStringStream(_ members: [(String, JSONValue)], _ owner: String) throws {
+    for (name, value) in members where name == "$stream" {
+        guard case .string = value else {
+            throw ActiveledgerError.invalidArgument("\(owner): $stream must be a string")
+        }
     }
 }
 

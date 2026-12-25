@@ -80,9 +80,21 @@ public struct KeyHandler {
     }
 
     /// Write `key` to `<location>/<name ?? key.name>.json` in the JavaScript
-    /// SDK's key file format. The file contains the private key.
+    /// SDK's key file format. The file contains the private key, so it is
+    /// readable and writable by its owner only (mode 0600). Overwriting puts
+    /// a new file in place of the old one.
+    ///
+    /// The name must be a plain file name: this throws if it contains `/` or
+    /// `\`, or is `.` or `..`.
     public func exportKey(_ key: Key, to location: String, createDir: Bool = false,
                           overwrite: Bool = false, name: String? = nil) throws {
+        let fileName = name ?? key.name
+        guard fileName != ".", fileName != "..",
+              !fileName.utf8.contains(where: { $0 == UInt8(ascii: "/") || $0 == UInt8(ascii: "\\") })
+        else {
+            throw ActiveledgerError.invalidArgument(
+                "A key file name must not contain / or \\, or be . or ..: \(fileName)")
+        }
         let fm = FileManager.default
         if createDir {
             try fm.createDirectory(atPath: location, withIntermediateDirectories: true)
@@ -92,13 +104,36 @@ public struct KeyHandler {
             throw ActiveledgerError.invalidArgument("Unable to find location: \(location)")
         }
         let base = location.hasSuffix("/") ? String(location.dropLast()) : location
-        let path = "\(base)/\(name ?? key.name).json"
-        if fm.fileExists(atPath: path) && !overwrite {
-            throw ActiveledgerError.invalidArgument(
-                "File already exists, set overwrite to true or use a different name: \(path)")
-        }
+        let path = "\(base)/\(fileName).json"
         let data = try JSONEncoder().encode(key)
-        try data.write(to: URL(fileURLWithPath: path))
+        // Always a new file, made with its final mode. An existing one is
+        // replaced by a rename: it may already be open elsewhere, so the key
+        // is not written into it.
+        let target = overwrite ? "\(base)/.activeledger-key-\(UUID().uuidString)" : path
+        let fd = open(target, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+        guard fd >= 0 else {
+            if errno == EEXIST {
+                throw ActiveledgerError.invalidArgument(
+                    "File already exists, set overwrite to true or use a different name: \(path)")
+            }
+            throw KeyHandler.posixError(target)
+        }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        do {
+            try file.write(contentsOf: data)
+            try file.synchronize()
+            try file.close()
+            if overwrite, rename(target, path) != 0 {
+                throw KeyHandler.posixError(path)
+            }
+        } catch {
+            unlink(target)
+            throw error
+        }
+    }
+
+    private static func posixError(_ path: String) -> Error {
+        NSError(domain: NSPOSIXErrorDomain, code: Int(errno), userInfo: [NSFilePathErrorKey: path])
     }
 
     /// Read a key file written by `exportKey` or by the JavaScript SDK.
