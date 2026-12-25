@@ -55,10 +55,14 @@ final class TransactionBuilderTests: XCTestCase {
             let holder = JSONValue.object([("$stream", bad)])
             XCTAssertThrowsError(try handler.labelledTransaction(
                 key: key, namespace: "n", contract: "c", inputLabel: "in", stream: "s",
-                inputData: holder))
+                inputData: holder)) {
+                XCTAssertTrue("\($0)".contains("$i \"in\": $stream must be a string"), "\($0)")
+            }
             XCTAssertThrowsError(try handler.labelledTransaction(
                 key: key, namespace: "n", contract: "c", inputLabel: "in", stream: "s",
-                outputs: .object([("out", holder)])))
+                outputs: .object([("plain", .object([])), ("out", holder)]))) {
+                XCTAssertTrue("\($0)".contains("$o \"out\": $stream must be a string"), "\($0)")
+            }
         }
         XCTAssertNoThrow(try handler.labelledTransaction(
             key: key, namespace: "n", contract: "c", inputLabel: "in", stream: "s",
