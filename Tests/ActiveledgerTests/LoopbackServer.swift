@@ -55,10 +55,7 @@ final class LoopbackServer {
         var yes: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
 
-        var addr = sockaddr_in()
-        addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_port = 0
-        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        var addr = LoopbackServer.address(port: 0)
         let bound = withUnsafePointer(to: &addr) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
                 bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
@@ -95,10 +92,32 @@ final class LoopbackServer {
         if stopped { lock.unlock(); return }
         stopped = true
         lock.unlock()
-        // shutdown() wakes a thread blocked in accept(); close() alone may not.
+        // shutdown() wakes a thread blocked in accept() on Linux but not on
+        // Darwin, so connect there instead: serve() returns when it sees stopped.
+        #if canImport(Darwin)
+        let waker = socket(AF_INET, SOCK_STREAM, 0)
+        var addr = LoopbackServer.address(port: in_port_t(port).bigEndian)
+        _ = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(waker, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        #else
         shutdown(listener, Int32(SHUT_RDWR))
+        #endif
         finished.wait()
+        #if canImport(Darwin)
+        close(waker)
+        #endif
         close(listener)
+    }
+
+    private static func address(port: in_port_t) -> sockaddr_in {
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = port
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        return addr
     }
 
     // MARK: serving
@@ -112,6 +131,12 @@ final class LoopbackServer {
                 if conn >= 0 { close(conn) }
                 return
             }
+            #if canImport(Darwin)
+            // Darwin has no MSG_NOSIGNAL: a client that hangs up mid-reply
+            // must not end the test process.
+            var on: Int32 = 1
+            setsockopt(conn, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+            #endif
             handle(conn)
             close(conn)
         }
