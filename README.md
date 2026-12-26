@@ -264,6 +264,13 @@ The format is the JavaScript SDK's, so key files move between the two.
 `importKey` refuses a secp256k1 or ML-DSA key whose public half is not a valid
 point or does not belong to its private half.
 
+The file holds the private key, so it is written with mode 0600 (owner only).
+An existing file is kept unless you pass `overwrite: true`, which puts a new
+file in its place and needs permission to create files in the folder. The file
+name must not contain `/` or `\`, or be `.` or
+`..`; pass `name` to use one that differs from the key's name. Printing a
+`KeyMaterial` shows the public key only.
+
 ## Signing elsewhere
 
 Every handler takes a `CryptoProvider`. Implement one to sign in the Secure
@@ -280,7 +287,10 @@ This SDK always sends it; if you hand-build an envelope, do the same.
 **A rejected transaction is HTTP 200.** Check `response.committed`, never the
 status code. A reply counts as committed only if it is a JSON object with a
 `$summary` object whose `errors` are absent or empty; a `{}` reply, or one
-without `$summary`, is not committed and reports an error.
+without `$summary`, is not committed and reports an error. A reply body may be
+up to 32 MB. On Linux a request times out after 30 seconds. On Apple platforms
+the timeouts of the `URLSession` apply, 60 seconds without data by default;
+pass a configured `session` to `Connection` to change them.
 
 **Errors are unhelpful by design.** A wrong type string, a wrong-length key or
 signed bytes differing by one escape all come back as **1220 "Signature

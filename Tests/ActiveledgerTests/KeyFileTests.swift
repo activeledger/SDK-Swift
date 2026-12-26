@@ -13,6 +13,120 @@ final class KeyFileTests: XCTestCase {
         try JSONDecoder().decode(Key.self, from: Data(json.utf8))
     }
 
+    // MARK: writing key files
+
+    private func mode(_ path: String) throws -> Int? {
+        (try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? NSNumber)?.intValue
+    }
+
+    func testKeyFileIsOwnerOnlyAlsoWhenOverwritten() throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let first = try keys.generateKey("k", type: .mlDsa65)
+        try keys.exportKey(first, to: dir, createDir: true)
+        let path = dir + "/k.json"
+        XCTAssertEqual(try mode(path), 0o600)
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path)
+        let second = try keys.generateKey("k")
+        XCTAssertThrowsError(try keys.exportKey(second, to: dir))
+        XCTAssertEqual(try keys.importKey(path).key, first.key)
+
+        let before = try Data(contentsOf: URL(fileURLWithPath: path))
+        let earlier = try XCTUnwrap(FileHandle(forReadingAtPath: path))
+        try keys.exportKey(second, to: dir, overwrite: true)
+        XCTAssertEqual(try mode(path), 0o600)
+        XCTAssertEqual(try keys.importKey(path).key, second.key)
+        // A new file took the name: the earlier one was not written to.
+        XCTAssertEqual(try earlier.readToEnd(), before)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir), ["k.json"])
+    }
+
+    func testRefusingToOverwriteSaysWhy() throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        try keys.exportKey(keys.generateKey("k"), to: dir, createDir: true)
+        XCTAssertThrowsError(try keys.exportKey(keys.generateKey("k"), to: dir)) {
+            XCTAssertTrue("\($0)".contains("File already exists"), "\($0)")
+        }
+    }
+
+    func testNothingIsLeftWhenTheKeyFileCannotBePutInPlace() throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let target = dir + "/k.json"
+        try FileManager.default.createDirectory(atPath: target, withIntermediateDirectories: true)
+        XCTAssertThrowsError(try keys.exportKey(keys.generateKey("k"), to: dir, overwrite: true)) {
+            XCTAssertEqual(($0 as NSError).domain, NSPOSIXErrorDomain)
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir), ["k.json"])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: target), [])
+    }
+
+    func testOverwritingReplacesASymbolicLinkAndKeepsTheFileItPointsTo() throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let (path, linked) = (dir + "/k.json", dir + "/linked")
+        try Data("kept".utf8).write(to: URL(fileURLWithPath: linked))
+        try FileManager.default.createSymbolicLink(atPath: path, withDestinationPath: linked)
+        let key = try keys.generateKey("k")
+        try keys.exportKey(key, to: dir, overwrite: true)
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: path)[.type] as? FileAttributeType,
+                       .typeRegular)
+        XCTAssertEqual(try keys.importKey(path).key, key.key)
+        XCTAssertEqual(try String(contentsOfFile: linked, encoding: .utf8), "kept")
+    }
+
+    func testASymbolicLinkToAMissingFileCountsAsAnExistingFile() throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let missing = dir + "/missing"
+        try FileManager.default.createSymbolicLink(atPath: dir + "/k.json", withDestinationPath: missing)
+        XCTAssertThrowsError(try keys.exportKey(keys.generateKey("k"), to: dir))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: missing))
+    }
+
+    func testKeyFileNameMustBeAPlainFileName() throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        for name in ["../k", "a/b", "a\\b", "/k", ".", ".."] {
+            XCTAssertThrowsError(try keys.exportKey(keys.generateKey(name), to: dir), name)
+            XCTAssertThrowsError(try keys.exportKey(keys.generateKey("k"), to: dir, name: name), name)
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir), [])
+        try keys.exportKey(keys.generateKey("a/b"), to: dir, name: "ab")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir), ["ab.json"])
+    }
+
+    func testPrintingKeyMaterialShowsThePublicKeyOnly() throws {
+        let material = try keys.generateKey("k").key
+        var dumped = ""
+        dump(material, to: &dumped)
+        for text in ["\(material)", String(reflecting: material), dumped] {
+            XCTAssertTrue(text.contains(material.publicKey))
+            XCTAssertFalse(text.contains(material.privateKey))
+        }
+    }
+
+    func testPrintingAKeyDoesNotShowThePrivateKey() throws {
+        let key = try keys.generateKey("k")
+        var dumped = ""
+        dump(key, to: &dumped)
+        for text in ["\(key)", String(reflecting: key), dumped] {
+            XCTAssertFalse(text.contains(key.key.privateKey))
+        }
+    }
+
+    func testUnknownPhraseWordIsReportedByPositionOnly() {
+        XCTAssertThrowsError(try Recovery.validate(abandon.replacingOccurrences(of: "about", with: "abut"))) {
+            XCTAssertTrue("\($0)".contains("word 12 "), "\($0)")
+            XCTAssertFalse("\($0)".contains("abut"), "\($0)")
+        }
+    }
+
     // MARK: key file format
 
     func testDecodeRequiresType() {

@@ -9,7 +9,8 @@ extern "C" {
 #endif
 
 /*
- * The randombytes() the PQClean sources call. Returns 0 on success.
+ * The randombytes() the PQClean sources call. Always returns 0: if the
+ * operating system cannot supply random bytes, the process is aborted.
  *
  * By default it draws from the operating system CSPRNG. While a seed is
  * armed (see al_pq_seed_begin) it instead returns bytes from that seed, which

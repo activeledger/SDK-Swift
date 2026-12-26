@@ -40,6 +40,35 @@ final class TransactionBuilderTests: XCTestCase {
                                     publicKey: key.publicKey, type: .secp256k1))
     }
 
+    func testEmptyContractIsRefused() throws {
+        let key = try onboarded()
+        let handler = TransactionHandler()
+        XCTAssertThrowsError(try handler.buildOnboardKeyTx(key, contract: ""))
+        XCTAssertThrowsError(try handler.labelledTransaction(
+            key: key, namespace: "n", contract: "", inputLabel: "in", stream: "s"))
+    }
+
+    func testStreamThatIsNotAStringIsRefused() throws {
+        let key = try onboarded()
+        let handler = TransactionHandler()
+        for bad in [JSONValue.bool(true), .null, .object([])] {
+            let holder = JSONValue.object([("$stream", bad)])
+            XCTAssertThrowsError(try handler.labelledTransaction(
+                key: key, namespace: "n", contract: "c", inputLabel: "in", stream: "s",
+                inputData: holder)) {
+                XCTAssertTrue("\($0)".contains("$i \"in\": $stream must be a string"), "\($0)")
+            }
+            XCTAssertThrowsError(try handler.labelledTransaction(
+                key: key, namespace: "n", contract: "c", inputLabel: "in", stream: "s",
+                outputs: .object([("plain", .object([])), ("out", holder)]))) {
+                XCTAssertTrue("\($0)".contains("$o \"out\": $stream must be a string"), "\($0)")
+            }
+        }
+        XCTAssertNoThrow(try handler.labelledTransaction(
+            key: key, namespace: "n", contract: "c", inputLabel: "in", stream: "s",
+            outputs: .object([("out", .object([("$stream", .string("t"))]))])))
+    }
+
     func testLabelledTransactionRejectsNonObjectInputData() throws {
         let key = try onboarded()
         for bad: JSONValue in [.string("x"), .array([]), .null, .integer(1)] {

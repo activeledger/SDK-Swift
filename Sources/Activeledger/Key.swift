@@ -34,6 +34,20 @@ public struct KeyMaterial: Codable, Equatable, Sendable {
     }
 }
 
+/// Printing, interpolating or dumping key material shows the public key only.
+extension KeyMaterial: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    public var description: String {
+        "KeyMaterial(publicKey: \(publicKey), privateKey: <redacted>)"
+    }
+
+    public var debugDescription: String { description }
+
+    public var customMirror: Mirror {
+        Mirror(self, children: ["publicKey": publicKey, "privateKey": "<redacted>"],
+               displayStyle: .struct)
+    }
+}
+
 extension KeyMaterial {
     /// Throw unless the private and public halves belong together. secp256k1
     /// (hex): the public key must be a valid point and equal the one derived
